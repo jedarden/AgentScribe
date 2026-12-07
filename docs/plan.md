@@ -1669,7 +1669,7 @@ type_routing = { session_meta = "meta", response_item = "event", turn_context = 
 
 - **Fixture transcripts per format** under `tests/fixtures/<agent>/`, captured from real installs and sanitized (the provenance rule: every bundled plugin's fixtures must match the agent's *actual* current output — the Codex lesson). Each agent gets at minimum: one multi-turn session with tool use, one edge case (empty session, malformed line, truncated write).
 - **Conformance suite** `tests/plugin_conformance.rs`, parameterized over every bundled plugin: (1) `plugins validate` passes; (2) fixture parses to the expected canonical event sequence — roles, ordering, tool pairing, project/model detection asserted; (3) multi-turn reconstruction — events come out in conversation order; (4) incremental tailing — append events to a fixture copy, rescrape, assert only the new events are emitted (or full-rescan correctness for `json-array`/`truncation_limit` sources).
-- CI (`agentscribe-ci` on iad-ci) runs the suite via the existing `cargo test` path; fmt + clippy as today.
+- CI (`agentscribe-ci`) runs the suite via the existing `cargo test` path; fmt + clippy as today. Its host moves from the retired iad-ci (2026-12-08) to the Argo Workflows `ci` lane on ardenone-cluster (`declarative-config/k8s/ardenone-cluster/ci/`, triggers via `argo-events/ci-generic-sensor.yml`); move-list row 2: NEEDS-PORT, port in progress (declarative-config `c460f3cd7`), tracked by `declarat-33d4f455`.
 
 ### Publishing
 
