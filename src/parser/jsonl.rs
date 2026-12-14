@@ -773,50 +773,11 @@ impl super::FormatParser for JsonlParser {
 
                 let file_size = std::fs::metadata(source_path)?.len();
 
-                // Detect subagent sessions and extract parent_session_id from directory structure
-                //
-                // Subagent files are at: .../<parent-session-uuid>/subagents/agent-<id>.jsonl
-                //
-                // ROOT CAUSE FIX (bead bf-1pkfp):
-                // The previous implementation required:
-                // 1. At least 2 components before "subagents" (subagents_idx >= 2)
-                // 2. A "projects" directory somewhere before the parent session
-                //
-                // This caused test fixtures and non-standard directory structures to fail
-                // parent_session_id extraction because they didn't match the exact production
-                // layout of ~/.claude/projects/<path>/<parent>/subagents/...
-                //
-                // THE FIX:
-                // - Removed the "projects" directory requirement entirely
-                // - Reduced minimum components before "subagents" from 2 to 1
-                // - Directly extract parent session ID as the component immediately before "subagents"
-                //
-                // This allows subagent detection to work for both:
-                // - Production paths: ~/.claude/projects/<path>/<parent>/subagents/...
-                // - Test paths: /tmp/.../sessions/<parent>/subagents/...
-                //
-                let parent_session_id = source_path
-                    .components()
-                    .collect::<Vec<_>>()
-                    .iter()
-                    .position(|c| c.as_os_str() == "subagents")
-                    .and_then(|subagents_idx| {
-                        // Parent session UUID is the component before "subagents"
-                        // We need at least 1 component before "subagents": .../<parent-session>/subagents/...
-                        if subagents_idx >= 1 {
-                            let components: Vec<_> = source_path.components().collect();
-
-                            // The parent session is the component immediately before "subagents"
-                            let parent_idx = subagents_idx - 1;
-
-                            components
-                                .get(parent_idx)
-                                .and_then(|c| c.as_os_str().to_str())
-                                .map(|s| s.to_string())
-                        } else {
-                            None
-                        }
-                    });
+                // The parent comes from the directory structure, by the same rule as the session
+                // ID: for a nested subagent it is the subagent that spawned it, not the main
+                // session. No "projects" directory is required (bead bf-1pkfp), so this works
+                // for non-standard layouts too.
+                let parent_session_id = derive_subagent_ids(source_path).map(|(_, parent)| parent);
 
                 Ok(vec![SessionInfo {
                     session_id,

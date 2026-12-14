@@ -449,7 +449,11 @@ fn test_multiple_subagents_same_parent() {
 fn test_search_by_parent_session_id() {
     // Test that we can search for sessions by parent_session_id
     let data_dir = make_data_dir();
-    let claude_dir = data_dir.path().join("sessions/claude-code");
+
+    // Source logs live outside the data directory: the scraper writes its own output to
+    // `sessions/`, so logs placed there would be listed as if they were scraped sessions.
+    let source_dir = tempfile::tempdir().expect("failed to create source tempdir");
+    let claude_dir = source_dir.path().join("claude-code");
 
     // Create parent session
     let parent_uuid = "parent-search-123";
@@ -503,11 +507,11 @@ fn test_search_by_parent_session_id() {
         println!("  - {}", session);
     }
 
-    // Count subagent sessions (only those in subagents/ directory)
-    let _parent_session_id = format!("claude-code/{}", parent_uuid);
+    // Count subagent sessions (stored under the parent's ID)
+    let parent_session_id = format!("claude-code/{}", parent_uuid);
     let subagent_sessions: Vec<_> = sessions
         .iter()
-        .filter(|s| s.contains("/subagents/") && s.contains(parent_uuid))
+        .filter(|s| s.contains(parent_uuid) && *s != &parent_session_id)
         .collect();
 
     println!("Subagent sessions found: {}", subagent_sessions.len());

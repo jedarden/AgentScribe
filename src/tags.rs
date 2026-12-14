@@ -166,6 +166,12 @@ pub fn extract_keyword_tags(content: &str, dictionary: &[String]) -> Vec<String>
     let lower = content.to_lowercase();
 
     for keyword in dictionary {
+        // Most keywords are absent, and compiling a regex for each one took most
+        // of the time of indexing a small session. The literal must occur for
+        // the pattern to match, so this skips only keywords that cannot.
+        if !lower.contains(keyword.as_str()) {
+            continue;
+        }
         // Build word-boundary regex: \bkeyword\b
         let pattern = format!(r"\b{}\b", regex::escape(keyword));
         if let Ok(re) = Regex::new(&pattern) {

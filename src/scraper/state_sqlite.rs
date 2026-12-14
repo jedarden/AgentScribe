@@ -35,6 +35,7 @@ use crate::event::{ScrapeState, SourceFileState};
 use chrono::Utc;
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 /// SQLite database filename
@@ -47,8 +48,10 @@ const SCHEMA_VERSION: i64 = 1;
 pub struct SqliteStateManager {
     /// Path to the SQLite database
     db_path: PathBuf,
-    /// Maximum time to wait for database lock (for busy timeout)
-    busy_timeout: Duration,
+    /// One connection for the manager's lifetime. Closing the last connection
+    /// to a WAL database checkpoints and fsyncs it, so opening one per call
+    /// costs several disk flushes for every scraped file.
+    conn: Mutex<Connection>,
 }
 
 impl SqliteStateManager {
@@ -64,12 +67,14 @@ impl SqliteStateManager {
             std::fs::create_dir_all(state_dir)?;
         }
 
-        let mut manager = SqliteStateManager {
+        let first_init = !db_path.exists();
+        let conn = Self::open_connection(&db_path, busy_timeout)?;
+        let manager = SqliteStateManager {
             db_path,
-            busy_timeout,
+            conn: Mutex::new(conn),
         };
 
-        manager.initialize()?;
+        manager.initialize(first_init)?;
 
         Ok(manager)
     }
@@ -82,10 +87,8 @@ impl SqliteStateManager {
     }
 
     /// Initialize the database: create schema, set pragmas, migrate from JSON
-    fn initialize(&mut self) -> Result<()> {
-        let first_init = !self.db_path.exists();
-
-        let mut conn = self.open_connection()?;
+    fn initialize(&self, first_init: bool) -> Result<()> {
+        let mut conn = self.connection()?;
 
         if first_init {
             // Create schema
@@ -145,12 +148,20 @@ impl SqliteStateManager {
         Ok(())
     }
 
+    /// Borrow the manager's connection. Never call another method of this
+    /// manager while holding the guard: the mutex is not reentrant.
+    fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| crate::error::AgentScribeError::State("Lock poisoned".to_string()))
+    }
+
     /// Open a connection with appropriate pragmas and busy timeout
-    fn open_connection(&self) -> Result<Connection> {
-        let conn = Connection::open(&self.db_path)?;
+    fn open_connection(db_path: &Path, busy_timeout: Duration) -> Result<Connection> {
+        let conn = Connection::open(db_path)?;
 
         // Set busy timeout (how long to wait when DB is locked)
-        conn.busy_timeout(self.busy_timeout)?;
+        conn.busy_timeout(busy_timeout)?;
 
         // Use WAL mode for better concurrency (query returns "wal" as result)
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
@@ -211,7 +222,7 @@ impl SqliteStateManager {
 
     /// Get state for a single file
     pub fn get_file_state(&self, file_path: &str) -> Result<Option<SourceFileState>> {
-        let conn = self.open_connection()?;
+        let conn = self.connection()?;
 
         let mut stmt = conn.prepare(
             "SELECT plugin, last_byte_offset, last_modified, last_scraped,
@@ -271,7 +282,7 @@ impl SqliteStateManager {
         file_state.last_scraped = Utc::now();
 
         // Serialize to SQLite
-        let conn = self.open_connection()?;
+        let conn = self.connection()?;
         let session_ids_json = serde_json::to_string(&file_state.session_ids)?;
         let last_modified = file_state.last_modified.to_rfc3339();
         let last_scraped = file_state.last_scraped.to_rfc3339();
@@ -334,7 +345,7 @@ impl SqliteStateManager {
 
     /// Remove a file from the state
     pub fn remove_file(&self, file_path: &str) -> Result<()> {
-        let conn = self.open_connection()?;
+        let conn = self.connection()?;
         conn.execute(
             "DELETE FROM file_state WHERE file_path = ?1",
             params![file_path],
@@ -344,7 +355,7 @@ impl SqliteStateManager {
 
     /// Get all files for a plugin
     pub fn files_for_plugin(&self, plugin: &str) -> Result<Vec<String>> {
-        let conn = self.open_connection()?;
+        let conn = self.connection()?;
 
         let mut stmt = conn.prepare("SELECT file_path FROM file_state WHERE plugin = ?1")?;
 
@@ -357,7 +368,7 @@ impl SqliteStateManager {
 
     /// Get all state (for backward compatibility)
     pub fn get_all(&self) -> Result<ScrapeState> {
-        let conn = self.open_connection()?;
+        let conn = self.connection()?;
 
         let mut stmt = conn.prepare(
             "SELECT file_path, plugin, last_byte_offset, last_modified,
@@ -437,7 +448,7 @@ impl SqliteStateManager {
 
     /// Check for truncated files and remove their state
     pub fn detect_truncation(&self) -> Result<Vec<String>> {
-        let conn = self.open_connection()?;
+        let conn = self.connection()?;
         let mut truncated = Vec::new();
 
         let mut stmt = conn.prepare("SELECT file_path, last_byte_offset FROM file_state")?;
@@ -454,6 +465,10 @@ impl SqliteStateManager {
                 }
             }
         }
+
+        // remove_file takes the connection itself.
+        drop(stmt);
+        drop(conn);
 
         // Remove truncated files from state
         for path in &truncated {

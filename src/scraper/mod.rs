@@ -603,6 +603,13 @@ impl Scraper {
         for session_info in sessions {
             let prefixed_session_id = format!("{}/{}", plugin.plugin.name, session_info.session_id);
 
+            // Stored IDs carry the plugin prefix, so the parent link must too or it resolves
+            // to nothing.
+            let prefixed_parent_id = session_info
+                .parent_session_id
+                .as_ref()
+                .map(|parent| format!("{}/{}", plugin.plugin.name, parent));
+
             // Detect if this is a subagent session by checking for parent_session_id
             let source_agent = if session_info.parent_session_id.is_some() {
                 format!("{}-subagent", plugin.plugin.name)
@@ -693,7 +700,7 @@ impl Scraper {
                         &events,
                         &prefixed_session_id,
                         &source_agent,
-                        session_info.parent_session_id.as_deref(),
+                        prefixed_parent_id.as_deref(),
                         project.as_deref(),
                         model.as_deref(),
                     ) {

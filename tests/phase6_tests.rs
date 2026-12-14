@@ -110,7 +110,9 @@ fn make_test_session(
     (manifest, events)
 }
 
-/// Build a Tantivy index with the given sessions in the data directory.
+/// Build a Tantivy index with the given sessions in the data directory, and write their
+/// session files as a live scrape would: `content` is not stored in the index (ADR-2), so
+/// analytics reads it from `sessions/`.
 fn build_index(data_dir: &std::path::Path, sessions: Vec<(SessionManifest, Vec<Event>)>) {
     let mut manager = IndexManager::open(data_dir).unwrap();
     manager.begin_write().unwrap();
@@ -118,6 +120,7 @@ fn build_index(data_dir: &std::path::Path, sessions: Vec<(SessionManifest, Vec<E
         manager.index_session(events, manifest).unwrap();
     }
     manager.finish().unwrap();
+    write_session_files(data_dir, &sessions);
 }
 
 /// Build an empty Tantivy index (no documents) in the data directory.

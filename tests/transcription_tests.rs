@@ -473,7 +473,13 @@ fn test_transcription_queue_get_unknown_job() {
 
 #[test]
 fn test_transcription_queue_wait_timeout() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    // One thread, and a zero timeout that never yields: the queue's worker cannot run before
+    // the wait gives up, so the job is certainly unfinished. (With time to run, the worker
+    // fails this job at once because the file does not exist, which ends the wait with Ok.)
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let _guard = rt.enter();
 
     let whisper_config = WhisperConfig {
@@ -484,13 +490,13 @@ fn test_transcription_queue_wait_timeout() {
 
     let queue = TranscriptionQueue::new(whisper_config, redaction_config);
 
-    // Submit a job (it will sit in Pending since Whisper is disabled)
-    let job_id = rt
-        .block_on(queue.submit(PathBuf::from("/tmp/test.wav"), 0))
-        .unwrap();
-
-    // wait_for_job should timeout since the job won't complete
-    let result = rt.block_on(queue.wait_for_job(&job_id, std::time::Duration::from_millis(100)));
+    let result = rt.block_on(async {
+        let job_id = queue
+            .submit(PathBuf::from("/tmp/test.wav"), 0)
+            .await
+            .unwrap();
+        queue.wait_for_job(&job_id, std::time::Duration::ZERO).await
+    });
 
     assert!(result.is_err(), "wait_for_job should timeout");
 }

@@ -1088,7 +1088,7 @@ fn generate_sessions(dir: &Path, count: usize) {
     }
 }
 
-/// Scraping 1000 minimal sessions must complete within 300 seconds.
+/// Scraping 1000 minimal sessions must complete within 60 seconds (normally ~1 s).
 #[test]
 fn test_scrape_1000_sessions_under_60s() {
     let data_dir = make_data_dir();
@@ -1112,8 +1112,8 @@ fn test_scrape_1000_sessions_under_60s() {
         result.sessions_scraped
     );
     assert!(
-        elapsed.as_secs() < 300,
-        "scraping 1000 sessions took {}s (limit: 300s)",
+        elapsed.as_secs() < 60,
+        "scraping 1000 sessions took {}s (limit: 60s)",
         elapsed.as_secs()
     );
 

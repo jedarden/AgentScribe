@@ -9,6 +9,10 @@
 //! - Verify database persistence of parent_session_id
 //! - Cover the full lifecycle: main → subagent → grandchild
 //! - Test actual Tantivy index storage and retrieval
+//!
+//! Session IDs keep the hierarchy without the `subagents` directory markers (see
+//! `derive_subagent_ids` in `src/parser/jsonl.rs`). Source logs live outside the data
+//! directory, because the scraper writes its own output to `sessions/`.
 
 use std::fs;
 
@@ -90,7 +94,8 @@ fn test_full_lifecycle_main_to_grandchild() {
     // Verify parent_session_id propagation at each level
 
     let data_dir = make_data_dir();
-    let claude_dir = data_dir.path().join("sessions/claude-code");
+    let source_dir = tempfile::tempdir().expect("failed to create source tempdir");
+    let claude_dir = source_dir.path().join("claude-code");
 
     // 1. Create main session (parent_session_id = None)
     let main_session_id = "main-session-integration-test";
@@ -183,10 +188,8 @@ fn test_full_lifecycle_main_to_grandchild() {
     );
 
     // Verify subagent session has correct parent_session_id
-    let subagent_session_id_full = format!(
-        "claude-code/{}/{}/{}",
-        main_session_id, "subagents", subagent_session_id
-    );
+    let subagent_session_id_full =
+        format!("claude-code/{}/{}", main_session_id, subagent_session_id);
     let subagent_doc = search_by_session_id(searcher, &subagent_session_id_full)
         .expect("Should find subagent session in index");
 
@@ -200,8 +203,8 @@ fn test_full_lifecycle_main_to_grandchild() {
 
     // Verify grandchild session has correct parent_session_id (should be subagent session ID)
     let grandchild_session_id_full = format!(
-        "claude-code/{}/{}/{}/{}/{}",
-        main_session_id, "subagents", subagent_session_id, "subagents", grandchild_session_id
+        "claude-code/{}/{}/{}",
+        main_session_id, subagent_session_id, grandchild_session_id
     );
     let grandchild_doc = search_by_session_id(searcher, &grandchild_session_id_full)
         .expect("Should find grandchild session in index");
@@ -223,7 +226,8 @@ fn test_parent_session_id_database_persistence() {
     // and can be retrieved after scraping
 
     let data_dir = make_data_dir();
-    let claude_dir = data_dir.path().join("sessions/claude-code");
+    let source_dir = tempfile::tempdir().expect("failed to create source tempdir");
+    let claude_dir = source_dir.path().join("claude-code");
 
     // Create parent session
     let parent_session_id = "parent-db-test-123";
@@ -278,10 +282,8 @@ fn test_parent_session_id_database_persistence() {
     let searcher = &reader.searcher();
 
     // Verify we can search for sessions by parent_session_id
-    let subagent_session_id_full = format!(
-        "claude-code/{}/{}/{}",
-        parent_session_id, "subagents", subagent_session_id
-    );
+    let subagent_session_id_full =
+        format!("claude-code/{}/{}", parent_session_id, subagent_session_id);
 
     let subagent_doc = search_by_session_id(searcher, &subagent_session_id_full)
         .expect("Should find subagent session");
@@ -333,7 +335,8 @@ fn test_multiple_subagents_same_parent_propagation() {
     // the correct parent_session_id
 
     let data_dir = make_data_dir();
-    let claude_dir = data_dir.path().join("sessions/claude-code");
+    let source_dir = tempfile::tempdir().expect("failed to create source tempdir");
+    let claude_dir = source_dir.path().join("claude-code");
 
     let parent_session_id = "parent-multi-test-789";
     let subagent_count = 5;
@@ -398,10 +401,8 @@ fn test_multiple_subagents_same_parent_propagation() {
 
     for i in 0..subagent_count {
         let subagent_session_id = format!("subagent-multi-{:03}", i);
-        let subagent_session_id_full = format!(
-            "claude-code/{}/{}/{}",
-            parent_session_id, "subagents", subagent_session_id
-        );
+        let subagent_session_id_full =
+            format!("claude-code/{}/{}", parent_session_id, subagent_session_id);
 
         let subagent_doc = search_by_session_id(searcher, &subagent_session_id_full)
             .unwrap_or_else(|| panic!("Should find subagent session {}", i));
@@ -424,7 +425,8 @@ fn test_deep_nesting_parent_session_id_propagation() {
     // Verify that each level correctly identifies its direct parent
 
     let data_dir = make_data_dir();
-    let claude_dir = data_dir.path().join("sessions/claude-code");
+    let source_dir = tempfile::tempdir().expect("failed to create source tempdir");
+    let claude_dir = source_dir.path().join("claude-code");
 
     // Level 0: Main session
     let level0_id = "level0-main";
@@ -536,7 +538,7 @@ fn test_deep_nesting_parent_session_id_propagation() {
     );
 
     // Level 1: Parent is level0
-    let level1_full = format!("claude-code/{}/{}/{}", level0_id, "subagents", level1_id);
+    let level1_full = format!("claude-code/{}/{}", level0_id, level1_id);
     let level1_doc = search_by_session_id(searcher, &level1_full).expect("Should find level1");
     assert_eq!(
         get_doc_parent_session_id(searcher, &level1_doc),
@@ -545,10 +547,7 @@ fn test_deep_nesting_parent_session_id_propagation() {
     );
 
     // Level 2: Parent is level1
-    let level2_full = format!(
-        "claude-code/{}/{}/{}/{}/{}",
-        level0_id, "subagents", level1_id, "subagents", level2_id
-    );
+    let level2_full = format!("{}/{}", level1_full, level2_id);
     let level2_doc = search_by_session_id(searcher, &level2_full).expect("Should find level2");
     assert_eq!(
         get_doc_parent_session_id(searcher, &level2_doc),
@@ -557,12 +556,7 @@ fn test_deep_nesting_parent_session_id_propagation() {
     );
 
     // Level 3: Parent is level2
-    let level3_full = format!(
-        "claude-code/{}/{}/{}/{}/{}/{}/{}/{}",
-        level0_id, "subagents", level1_id, "subagents", level2_id, "subagents", level3_id, ""
-    )
-    .trim_end_matches('/')
-    .to_string();
+    let level3_full = format!("{}/{}", level2_full, level3_id);
     let level3_doc = search_by_session_id(searcher, &level3_full).expect("Should find level3");
     assert_eq!(
         get_doc_parent_session_id(searcher, &level3_doc),
@@ -571,21 +565,7 @@ fn test_deep_nesting_parent_session_id_propagation() {
     );
 
     // Level 4: Parent is level3
-    let level4_full = format!(
-        "claude-code/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
-        level0_id,
-        "subagents",
-        level1_id,
-        "subagents",
-        level2_id,
-        "subagents",
-        level3_id,
-        "subagents",
-        level4_id,
-        ""
-    )
-    .trim_end_matches('/')
-    .to_string();
+    let level4_full = format!("{}/{}", level3_full, level4_id);
     let level4_doc = search_by_session_id(searcher, &level4_full).expect("Should find level4");
     assert_eq!(
         get_doc_parent_session_id(searcher, &level4_doc),

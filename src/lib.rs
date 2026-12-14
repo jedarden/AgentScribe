@@ -175,9 +175,11 @@
 //!
 //!     for session in results.results {
 //!         println!("Session: {}", session.session_id);
-//!         println!("Summary: {}", session.summary);
-//!         if let Some(solution) = session.solution_summary {
-//!             println!("Solution: {}", solution);
+//!         if let Some(summary) = session.summary {
+//!             println!("Summary: {}", summary);
+//!         }
+//!         if let Some(snippet) = session.snippet {
+//!             println!("Match: {}", snippet);
 //!         }
 //!     }
 //!
