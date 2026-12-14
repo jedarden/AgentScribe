@@ -1,6 +1,6 @@
 [package]
 name = "agentscribe"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Archive, search, and learn from coding agent conversations"
 license = "MIT"
